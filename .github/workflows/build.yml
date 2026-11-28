@@ -152,6 +152,32 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Pull base image (with retry)
+        # The base image download is the one flaky step in this workflow:
+        # Quay's CDN has truncated it mid-blob (unexpected EOF) on
+        # 2026-11-09, 2026-11-17 and 2026-11-26, failing the whole leg
+        # before the build even started. Pull it here, where a retry
+        # loop is cheap; once the image is in local storage,
+        # `podman build --pull=newer` only compares digests and does
+        # not re-download the blobs. Plain `podman pull` in a loop is
+        # used instead of `podman pull --retry` because the loop works
+        # on every podman version, including the one apt installs on
+        # the Gitea runner.
+        if: success() && (github.event_name != 'schedule' || steps.check.outputs.changed == 'true')
+        env:
+          BASE_IMAGE: quay.io/fedora-ostree-desktops/kinoite:${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if podman pull "$BASE_IMAGE"; then
+              exit 0
+            fi
+            echo "Base image pull attempt ${attempt} failed"
+            sleep $((attempt * 15))
+          done
+          echo "Base image pull failed after 5 attempts"
+          exit 1
+
       - name: Build Image
         id: build-image
         if: success() && (github.event_name != 'schedule' || steps.check.outputs.changed == 'true')
